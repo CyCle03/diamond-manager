@@ -3776,7 +3776,7 @@ export class Game {
     setMatchLogMessage(message) {
         const log = document.getElementById('game-log');
         if (log) {
-            log.innerHTML = `<div class="log-entry">> ${message}</div>`;
+            log.innerHTML = `<div class="log-entry">> ${escapeHtml(message)}</div>`;
         }
         this.currentMatchLog = [];
     }

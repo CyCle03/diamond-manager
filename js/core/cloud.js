@@ -106,7 +106,8 @@ export async function syncBeforeBoot() {
 
   // 다른 계정으로 갈아탄 경우, 앞 계정의 저장본을 이 계정에 올리면 안 된다.
   const last = localStorage.getItem(ACCOUNT_KEY);
-  if (last && last !== session.username) clearLocalSaves();
+  const isSameAccount = last === session.username;
+  if (last && !isSameAccount) clearLocalSaves();
   localStorage.setItem(ACCOUNT_KEY, session.username || '');
 
   let remote;
@@ -125,12 +126,12 @@ export async function syncBeforeBoot() {
     const lt = local.get(slot) || 0;
     const rt = remoteMap.get(slot) || 0;
     try {
-      if (rt > lt) {
-        // 서버가 최신 — 내려받아 덮는다.
+      if (rt > 0 && (!isSameAccount || rt > lt)) {
+        // 서버가 최신이거나 익명 플레이 후 기존 계정 로그인 — 서버 저장본을 보존한다.
         const { data } = await api(`/api/save?slot=${encodeURIComponent(slot)}`);
         if (data) localStorage.setItem(SAVE_PREFIX + slot, JSON.stringify(data));
-      } else if (lt > rt) {
-        // 로컬이 최신(또는 서버에 없음) — 올린다.
+      } else if (lt > rt && (isSameAccount || rt === 0)) {
+        // 같은 계정에서 로컬이 더 최신이거나 서버 슬롯이 비어 있는 경우 — 올린다.
         const raw = localStorage.getItem(SAVE_PREFIX + slot);
         if (raw) await api(`/api/save?slot=${encodeURIComponent(slot)}`, { method: 'PUT', body: raw });
       }
@@ -140,21 +141,48 @@ export async function syncBeforeBoot() {
   }
 }
 
+const pendingPayloads = new Map();
+
+function pushSlot(slot, serialized) {
+  return api(`/api/save?slot=${encodeURIComponent(slot)}`, { method: 'PUT', body: serialized }).catch((e) => {
+    // 저장 실패로 게임을 멈추지 않는다. 로컬에는 이미 저장돼 있다.
+    console.error('[cloud] 서버 저장 실패', e);
+  });
+}
+
+function flushAllPending() {
+  if (!session.loggedIn || pendingPayloads.size === 0) return;
+  for (const [slot, timer] of timers.entries()) {
+    clearTimeout(timer);
+    timers.delete(slot);
+  }
+  for (const [slot, serialized] of pendingPayloads.entries()) {
+    pendingPayloads.delete(slot);
+    pushSlot(slot, serialized);
+  }
+}
+
+if (typeof document !== 'undefined') {
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') flushAllPending();
+  });
+}
+if (typeof window !== 'undefined') {
+  window.addEventListener('pagehide', flushAllPending);
+}
+
 /** SaveManager.save 가 부른다. 실제 전송은 슬롯별로 몰아서 한 번만 한다. */
 export function queuePush(slotId, serialized) {
   if (!session.loggedIn) return;
   const slot = String(slotId);
+  pendingPayloads.set(slot, serialized);
   if (timers.has(slot)) clearTimeout(timers.get(slot));
   timers.set(
     slot,
-    setTimeout(async () => {
+    setTimeout(() => {
       timers.delete(slot);
-      try {
-        await api(`/api/save?slot=${encodeURIComponent(slot)}`, { method: 'PUT', body: serialized });
-      } catch (e) {
-        // 저장 실패로 게임을 멈추지 않는다. 로컬에는 이미 저장돼 있다.
-        console.error('[cloud] 서버 저장 실패', e);
-      }
+      pendingPayloads.delete(slot);
+      pushSlot(slot, serialized);
     }, PUSH_DELAY_MS)
   );
 }
