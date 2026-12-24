@@ -113,6 +113,9 @@ jobs:
       # 서버 저장 백엔드(server/ → /home/ubuntu/diamond-manager-server).
       # .env 와 node_modules 는 rsync 제외라 --delete 에도 살아남는다.
       # sudo 는 /etc/sudoers.d/deploy-restart 의 diamond-manager-server 규칙으로 허용된다.
+      - name: 서버 및 자산 버전 테스트
+        run: npm --prefix server test
+
       - name: 백엔드 배포
         run: |
           rsync -a --delete --exclude node_modules --exclude .env server/ /home/ubuntu/diamond-manager-server/
